@@ -108,7 +108,7 @@ def test_the_runtime_role_is_restricted(client):
     app_role = rows["nodedesk_app"]
     assert app_role[0] is False and app_role[1] is False and app_role[2] is True   # not super, no bypass, can login
     owner = rows["nodedesk_owner"]
-    assert owner[0] is False and owner[1] is False
+    assert owner[0] is False and owner[1] is False and owner[2] is False
     definer = rows["nodedesk_definer"]
     assert definer[1] is True and definer[2] is False                              # bypasses RLS, cannot login
 
@@ -230,7 +230,7 @@ def test_migrations_apply_without_a_superuser_administrator():
         [sys.executable, "scripts/migrate.py"], cwd=API_ROOT, env=env, capture_output=True, text=True
     )
     assert proc.returncode == 0, proc.stderr[-800:]
-    assert "done: 14 migration file(s) present" in proc.stdout
+    assert "done: 15 migration file(s) present" in proc.stdout
 
     engine = create_engine(base.format(who="nodedesk_app:managed-app-password"))
     with engine.connect() as conn:

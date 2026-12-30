@@ -158,8 +158,8 @@ async def database_error_handler(request: Request, exc: DBAPIError) -> JSONRespo
         return JSONResponse(status_code=409, content={"detail": "That record already exists"})
     if sqlstate == "23503":
         return JSONResponse(status_code=404, content={"detail": "Related record not found"})
-    if sqlstate == "42501" or sqlstate == "28P01":
-        return JSONResponse(status_code=403, content={"detail": "Not permitted"})
+    if sqlstate == "28P01" or (isinstance(sqlstate, str) and sqlstate.startswith("08")):
+        return JSONResponse(status_code=503, content={"detail": "Database unavailable"})
     logger.exception(
         "database error",
         extra={

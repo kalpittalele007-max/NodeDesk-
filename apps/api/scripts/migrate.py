@@ -19,6 +19,7 @@ import pathlib
 import sys
 
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[1] / "migrations"
 LOCK_NAME = "nodedesk_migrations"
@@ -73,7 +74,13 @@ def main() -> int:
     # The runtime role's password: set NODEDESK_APP_PASSWORD in production.
     app_password = os.environ.get("NODEDESK_APP_PASSWORD") or ""
 
-    engine = create_engine(admin_url.replace("postgresql://", "postgresql+psycopg://", 1))
+    database_url = make_url(admin_url)
+    if database_url.drivername in {"postgres", "postgresql"}:
+        database_url = database_url.set(drivername="postgresql+psycopg")
+    elif database_url.drivername != "postgresql+psycopg":
+        print("DATABASE_ADMIN_URL must use PostgreSQL with psycopg 3.", file=sys.stderr)
+        return 2
+    engine = create_engine(database_url)
 
     # Only one migration run at a time. The lock is session-scoped: it is held
     # on this connection until the run ends (or the process dies).

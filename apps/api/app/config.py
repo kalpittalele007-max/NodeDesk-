@@ -4,6 +4,17 @@ from functools import lru_cache
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+
+def normalize_database_url(value: str) -> URL:
+    """Build a psycopg 3 URL from PostgreSQL/libpq URL spellings."""
+    url = make_url(value)
+    if url.drivername in {"postgres", "postgresql"}:
+        return url.set(drivername="postgresql+psycopg")
+    if url.drivername == "postgresql+psycopg":
+        return url
+    raise ValueError("DATABASE_URL must use PostgreSQL with psycopg 3")
 
 
 class Settings(BaseSettings):

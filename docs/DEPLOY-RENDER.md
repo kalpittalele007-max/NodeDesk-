@@ -42,9 +42,10 @@ Web service (Docker), root directory `apps/api`:
 
 Notes:
 
-- Render shows `postgres://…`; the API needs `postgresql+psycopg://…` and
-  `?sslmode=require` on the external address (Render's Postgres refuses plain
-  connections: `FATAL: SSL/TLS required`).
+- Render may show `postgres://…`; the API and migration runner normalize both
+  `postgres://` and `postgresql://` to psycopg 3. Keep `?sslmode=require` on
+  the external address (Render's Postgres refuses plain connections:
+  `FATAL: SSL/TLS required`).
 - Paid plans: use the native pre-deploy command `python scripts/migrate.py` and
   leave `RUN_MIGRATIONS` unset.
 - Free plan: no pre-deploy command exists. Set `RUN_MIGRATIONS=1`; the API runs
@@ -84,6 +85,9 @@ Migration 0013 rotates the `nodedesk_app` password to `NODEDESK_APP_PASSWORD`
 on every deploy where it is set; 0001 creates the role with it on a fresh
 database. Without the variable the local/test default is used.
 
+Migration 0015 ensures both `nodedesk_owner` and `nodedesk_definer` are
+`NOLOGIN`; 0001 creates the owner role this way for fresh databases.
+
 ## Logging
 
 Every request gets a correlation id (`X-Request-ID` header, echoed back). Log
@@ -117,7 +121,7 @@ longer depends on one:
   0004 fails with a message that says exactly that if it is missing.
 
 Verified in the test suite (`test_migrations_apply_without_a_superuser_administrator`):
-a fresh cluster whose admin has only `CREATEDB` + `CREATEROLE` applies all 14
+a fresh cluster whose admin has only `CREATEDB` + `CREATEROLE` applies all 15
 migrations, `nodedesk_definer` has no `BYPASSRLS`, 60+ definer policies exist,
 the runtime role logs in with `NODEDESK_APP_PASSWORD` and still sees zero rows
 without a tenant context.

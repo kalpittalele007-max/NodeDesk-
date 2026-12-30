@@ -14,7 +14,7 @@ declare
   app_pw text := coalesce(nullif(current_setting('nodedesk.app_password', true), ''), 'nodedesk_app');
 begin
   if not exists (select 1 from pg_roles where rolname = 'nodedesk_owner') then
-    create role nodedesk_owner login nosuperuser nocreatedb nocreaterole nobypassrls;
+    create role nodedesk_owner nologin nosuperuser nocreatedb nocreaterole nobypassrls;
   end if;
   if not exists (select 1 from pg_roles where rolname = 'nodedesk_app') then
     execute 'create role nodedesk_app login nosuperuser nocreatedb nocreaterole nobypassrls password '

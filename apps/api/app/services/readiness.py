@@ -9,10 +9,10 @@ from __future__ import annotations
 import logging
 import pathlib
 
-logger = logging.getLogger("nodedesk.api.readiness")
-
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger("nodedesk.api.readiness")
 
 MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[2] / "migrations"
 
@@ -48,39 +48,21 @@ def check(session: Session) -> dict:
     except Exception as exc:
         # Log safe diagnostic information only. Never log credentials.
         original = getattr(exc, "orig", exc)
-        sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
-
+        sqlstate = (
+            getattr(original, "sqlstate", None)
+            or getattr(original, "pgcode", None)
+            or getattr(getattr(original, "diag", None), "sqlstate", None)
+        )
         logger.error(
             "database readiness connection failed",
             extra={
                 "error_type": type(original).__name__,
                 "sqlstate": sqlstate or "unknown",
             },
-        diag = getattr(original, "diag", None)
-sqlstate = (
-    getattr(original, "sqlstate", None)
-    or getattr(original, "pgcode", None)
-    or getattr(diag, "sqlstate", None)
-)
-
-message_primary = getattr(diag, "message_primary", None)
-if isinstance(message_primary, str):
-    message_primary = message_primary[:240]
-else:
-    message_primary = "no server diagnostic supplied"
-
-logger.error(
-    "database readiness connection failed",
-    extra={
-        "error_type": type(original).__name__,
-        "sqlstate": sqlstate or "unknown",
-        "database_reason": message_primary,
-    },
-)
-
-     checks["database"] = False
+        )
+        checks["database"] = False
         return report
-      
+
     expected = expected_migrations()
     applied: list[str] = []
     try:

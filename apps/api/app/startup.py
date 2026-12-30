@@ -38,11 +38,14 @@ def verify_schema_ready() -> None:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
-    from .config import get_settings
+    from .config import get_settings, normalize_database_url
     from .services import readiness
 
     settings = get_settings()
-    engine = create_engine(settings.database_url.replace('postgresql://', 'postgresql+psycopg://', 1), pool_pre_ping=True)
+    engine = create_engine(
+        normalize_database_url(settings.database_url),
+        pool_pre_ping=True,
+    )
     try:
         with Session(engine) as session:
             report = readiness.check(session)
