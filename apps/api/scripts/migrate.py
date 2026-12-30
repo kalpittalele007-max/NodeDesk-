@@ -73,7 +73,7 @@ def main() -> int:
     # The runtime role's password: set NODEDESK_APP_PASSWORD in production.
     app_password = os.environ.get("NODEDESK_APP_PASSWORD") or ""
 
-    engine = create_engine(admin_url)
+    engine = create_engine(admin_url.replace("postgresql://", "postgresql+psycopg://", 1))
 
     # Only one migration run at a time. The lock is session-scoped: it is held
     # on this connection until the run ends (or the process dies).
