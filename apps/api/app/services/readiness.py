@@ -6,7 +6,10 @@ tables, the three database roles and the authorisation functions.
 """
 from __future__ import annotations
 
+import logging
 import pathlib
+
+logger = logging.getLogger("nodedesk.api.readiness")
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -43,7 +46,19 @@ def check(session: Session) -> dict:
     try:
         session.execute(text("select 1"))
         checks["database"] = True
-    except Exception:
+        except Exception as exc:
+        # Log safe diagnostic information only. Never log credentials.
+        original = getattr(exc, "orig", exc)
+        sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+
+        logger.error(
+            "database readiness connection failed",
+            extra={
+                "error_type": type(original).__name__,
+                "sqlstate": sqlstate or "unknown",
+            },
+        )
+
         checks["database"] = False
         return report
 
