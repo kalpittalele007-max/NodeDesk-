@@ -56,9 +56,29 @@ def check(session: Session) -> dict:
                 "error_type": type(original).__name__,
                 "sqlstate": sqlstate or "unknown",
             },
-        )
+        diag = getattr(original, "diag", None)
+sqlstate = (
+    getattr(original, "sqlstate", None)
+    or getattr(original, "pgcode", None)
+    or getattr(diag, "sqlstate", None)
+)
 
-        checks["database"] = False
+message_primary = getattr(diag, "message_primary", None)
+if isinstance(message_primary, str):
+    message_primary = message_primary[:240]
+else:
+    message_primary = "no server diagnostic supplied"
+
+logger.error(
+    "database readiness connection failed",
+    extra={
+        "error_type": type(original).__name__,
+        "sqlstate": sqlstate or "unknown",
+        "database_reason": message_primary,
+    },
+)
+
+     checks["database"] = False
         return report
       
     expected = expected_migrations()
