@@ -42,13 +42,10 @@ def check(session: Session) -> dict:
     """Return a readiness report. Never raises and never includes credentials."""
     report: dict = {"status": "not_ready", "ready": False, "checks": {}}
     checks = report["checks"]
-
-        try:
+    try:
         session.execute(text("select 1"))
         checks["database"] = True
     except Exception as exc:
-        checks["database"] = True
-        except Exception as exc:
         # Log safe diagnostic information only. Never log credentials.
         original = getattr(exc, "orig", exc)
         sqlstate = getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
@@ -63,7 +60,7 @@ def check(session: Session) -> dict:
 
         checks["database"] = False
         return report
-
+      
     expected = expected_migrations()
     applied: list[str] = []
     try:
