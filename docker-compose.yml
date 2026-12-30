@@ -1,0 +1,126 @@
+name: nodedesk
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: nodedesk
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nodedesk"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: applies SQL migrations as the bootstrap role, then exits.
+  migrate:
+    build: ./apps/api
+    command: ["python", "scripts/migrate.py"]
+    environment:
+      DATABASE_ADMIN_URL: postgresql+psycopg://postgres:postgres@db:5432/nodedesk
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: ./apps/api
+    # Keys come from the repo-root .env (compose interpolates it automatically).
+    # They are listed one by one so the admin DB URL never enters this container.
+    environment:
+      DATABASE_URL: postgresql+psycopg://nodedesk_app:nodedesk_app@db:5432/nodedesk
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-stub/echo}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-stub}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      WEBHOOK_SECRET_META_WHATSAPP: ${WEBHOOK_SECRET_META_WHATSAPP:-}
+      META_WHATSAPP_VERIFY_TOKEN: ${META_WHATSAPP_VERIFY_TOKEN:-}
+      META_WHATSAPP_APP_SECRET: ${META_WHATSAPP_APP_SECRET:-}
+      META_WHATSAPP_ACCESS_TOKEN: ${META_WHATSAPP_ACCESS_TOKEN:-}
+      META_WHATSAPP_PHONE_NUMBER_ID: ${META_WHATSAPP_PHONE_NUMBER_ID:-}
+      META_WHATSAPP_API_VERSION: ${META_WHATSAPP_API_VERSION:-v20.0}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-}
+      STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:-}
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./apps/worker
+    environment:
+      DATABASE_URL: postgresql+psycopg://nodedesk_app:nodedesk_app@db:5432/nodedesk
+      REDIS_URL: redis://redis:6379/0
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-stub/echo}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-stub}
+      META_WHATSAPP_ACCESS_TOKEN: ${META_WHATSAPP_ACCESS_TOKEN:-}
+      META_WHATSAPP_PHONE_NUMBER_ID: ${META_WHATSAPP_PHONE_NUMBER_ID:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  beat:
+    build: ./apps/worker
+    command: ["celery", "-A", "celery_app", "beat", "--loglevel=INFO"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://nodedesk_app:nodedesk_app@db:5432/nodedesk
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # LiveKit voice worker — optional: `docker compose --profile voice up`.
+  # Needs LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET and a SIP trunk.
+  voice:
+    build: ./apps/voice
+    profiles: ["voice"]
+    environment:
+      NODEDESK_API_URL: http://api:8000
+      VOICE_SERVICE_TOKEN: ${VOICE_SERVICE_TOKEN:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      VOICE_STT: ${VOICE_STT:-openai}
+      VOICE_TTS: ${VOICE_TTS:-openai}
+    depends_on:
+      - api
+
+  web:
+    build: ./apps/web
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
