@@ -42,7 +42,7 @@ def verify_schema_ready() -> None:
     from .services import readiness
 
     settings = get_settings()
-    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_engine(settings.database_url.replace('postgresql://', 'postgresql+psycopg://', 1), pool_pre_ping=True)
     try:
         with Session(engine) as session:
             report = readiness.check(session)
