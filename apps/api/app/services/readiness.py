@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import pathlib
-import re
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -34,17 +33,9 @@ REQUIRED_FUNCTIONS = [
     "app.is_org_admin", "app.current_user_id",
 ]
 
-_URL_CREDENTIALS = re.compile(
-    r"(?i)\b((?:postgres(?:ql)?(?:\+\w+)?|postgres)://)[^/\s@]*@"
-)
-_SENSITIVE_ASSIGNMENTS = re.compile(
-    r"""(?i)\b(password|passwd|pwd|passphrase|token|secret|api[_-]?key|authorization|credential)"""
-    r"""(\s*[=:]\s*)(?:'[^']*'|"[^"]*"|[^,\s;]+)"""
-)
-
 
 def _safe_diagnostics(exc: Exception) -> dict[str, str]:
-    """Extract bounded PostgreSQL diagnostics without logging exception text."""
+    """Extract safe PostgreSQL diagnostics without logging server messages."""
     original = getattr(exc, "orig", exc)
     diag = getattr(original, "diag", None)
     sqlstate = (
@@ -54,14 +45,8 @@ def _safe_diagnostics(exc: Exception) -> dict[str, str]:
     )
     details = {
         "error_type": type(original).__name__,
-        "sqlstate": sqlstate or "unknown",
+        "sqlstate": str(sqlstate) if sqlstate else "unknown",
     }
-
-    message = getattr(diag, "message_primary", None)
-    if isinstance(message, str) and message:
-        message = _URL_CREDENTIALS.sub(r"\1[redacted]@", message)
-        message = _SENSITIVE_ASSIGNMENTS.sub(r"\1\2[redacted]", message)
-        details["database_reason"] = message[:240]
     return details
 
 
@@ -94,7 +79,7 @@ def check(session: Session) -> dict:
         _rollback_failed_check(session)
         logger.error(
             "database readiness connection failed",
-            extra=_safe_diagnostics(exc),
+            extra={"check": "database", **_safe_diagnostics(exc)},
         )
         checks["database"] = False
         return report
@@ -114,10 +99,11 @@ def check(session: Session) -> dict:
         )
         checks["schema_migrations"] = False
 
-    pending = [m for m in expected if m not in set(applied)]
+    applied_set = set(applied)
+    pending = [m for m in expected if m not in applied_set]
     checks["migrations"] = {
         "expected": len(expected),
-        "applied": len(set(applied) & set(expected)),
+        "applied": len(applied_set & set(expected)),
         "pending": pending,
     }
 
@@ -134,7 +120,7 @@ def check(session: Session) -> dict:
             "database readiness check failed",
             extra={"check": "tables", **_safe_diagnostics(exc)},
         )
-        checks["tables"] = {"missing": REQUIRED_TABLES}
+        checks["tables"] = {"missing": REQUIRED_TABLES.copy()}
 
     try:
         roles = {r[0] for r in session.execute(text("select rolname from pg_roles"))}
@@ -145,7 +131,7 @@ def check(session: Session) -> dict:
             "database readiness check failed",
             extra={"check": "roles", **_safe_diagnostics(exc)},
         )
-        checks["roles"] = {"missing": REQUIRED_ROLES}
+        checks["roles"] = {"missing": REQUIRED_ROLES.copy()}
 
     try:
         functions = {
@@ -163,7 +149,7 @@ def check(session: Session) -> dict:
             "database readiness check failed",
             extra={"check": "functions", **_safe_diagnostics(exc)},
         )
-        checks["functions"] = {"missing": REQUIRED_FUNCTIONS}
+        checks["functions"] = {"missing": REQUIRED_FUNCTIONS.copy()}
 
     ready = (
         checks.get("database") is True
