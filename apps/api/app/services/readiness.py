@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import pathlib
+import re
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -33,6 +34,50 @@ REQUIRED_FUNCTIONS = [
     "app.is_org_admin", "app.current_user_id",
 ]
 
+_URL_CREDENTIALS = re.compile(
+    r"(?i)\b((?:postgres(?:ql)?(?:\+\w+)?|postgres)://)[^/\s@]*@"
+)
+_SENSITIVE_ASSIGNMENTS = re.compile(
+    r"""(?i)\b(password|passwd|pwd|passphrase|token|secret|api[_-]?key|authorization|credential)"""
+    r"""(\s*[=:]\s*)(?:'[^']*'|"[^"]*"|[^,\s;]+)"""
+)
+
+
+def _safe_diagnostics(exc: Exception) -> dict[str, str]:
+    """Extract bounded PostgreSQL diagnostics without logging exception text."""
+    original = getattr(exc, "orig", exc)
+    diag = getattr(original, "diag", None)
+    sqlstate = (
+        getattr(original, "sqlstate", None)
+        or getattr(original, "pgcode", None)
+        or getattr(diag, "sqlstate", None)
+    )
+    details = {
+        "error_type": type(original).__name__,
+        "sqlstate": sqlstate or "unknown",
+    }
+
+    message = getattr(diag, "message_primary", None)
+    if isinstance(message, str) and message:
+        message = _URL_CREDENTIALS.sub(r"\1[redacted]@", message)
+        message = _SENSITIVE_ASSIGNMENTS.sub(r"\1\2[redacted]", message)
+        details["database_reason"] = message[:240]
+    return details
+
+
+def _rollback_failed_check(session: Session) -> None:
+    """Reset an aborted PostgreSQL transaction so later checks can run."""
+    rollback = getattr(session, "rollback", None)
+    if not callable(rollback):
+        return
+    try:
+        rollback()
+    except Exception as exc:
+        logger.warning(
+            "database readiness rollback failed",
+            extra=_safe_diagnostics(exc),
+        )
+
 
 def expected_migrations() -> list[str]:
     return sorted(p.name for p in MIGRATIONS_DIR.glob("*.sql"))
@@ -46,19 +91,10 @@ def check(session: Session) -> dict:
         session.execute(text("select 1"))
         checks["database"] = True
     except Exception as exc:
-        # Log safe diagnostic information only. Never log credentials.
-        original = getattr(exc, "orig", exc)
-        sqlstate = (
-            getattr(original, "sqlstate", None)
-            or getattr(original, "pgcode", None)
-            or getattr(getattr(original, "diag", None), "sqlstate", None)
-        )
+        _rollback_failed_check(session)
         logger.error(
             "database readiness connection failed",
-            extra={
-                "error_type": type(original).__name__,
-                "sqlstate": sqlstate or "unknown",
-            },
+            extra=_safe_diagnostics(exc),
         )
         checks["database"] = False
         return report
@@ -70,7 +106,12 @@ def check(session: Session) -> dict:
             r[0] for r in session.execute(text("select version from public.schema_migrations"))
         ]
         checks["schema_migrations"] = True
-    except Exception:
+    except Exception as exc:
+        _rollback_failed_check(session)
+        logger.warning(
+            "database readiness check failed",
+            extra={"check": "schema_migrations", **_safe_diagnostics(exc)},
+        )
         checks["schema_migrations"] = False
 
     pending = [m for m in expected if m not in set(applied)]
@@ -87,13 +128,23 @@ def check(session: Session) -> dict:
             )
         }
         checks["tables"] = {"missing": [t for t in REQUIRED_TABLES if t not in tables]}
-    except Exception:
+    except Exception as exc:
+        _rollback_failed_check(session)
+        logger.warning(
+            "database readiness check failed",
+            extra={"check": "tables", **_safe_diagnostics(exc)},
+        )
         checks["tables"] = {"missing": REQUIRED_TABLES}
 
     try:
         roles = {r[0] for r in session.execute(text("select rolname from pg_roles"))}
         checks["roles"] = {"missing": [r for r in REQUIRED_ROLES if r not in roles]}
-    except Exception:
+    except Exception as exc:
+        _rollback_failed_check(session)
+        logger.warning(
+            "database readiness check failed",
+            extra={"check": "roles", **_safe_diagnostics(exc)},
+        )
         checks["roles"] = {"missing": REQUIRED_ROLES}
 
     try:
@@ -106,7 +157,12 @@ def check(session: Session) -> dict:
             )
         }
         checks["functions"] = {"missing": [f for f in REQUIRED_FUNCTIONS if f not in functions]}
-    except Exception:
+    except Exception as exc:
+        _rollback_failed_check(session)
+        logger.warning(
+            "database readiness check failed",
+            extra={"check": "functions", **_safe_diagnostics(exc)},
+        )
         checks["functions"] = {"missing": REQUIRED_FUNCTIONS}
 
     ready = (
