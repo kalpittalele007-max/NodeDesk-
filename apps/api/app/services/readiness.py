@@ -43,8 +43,10 @@ def check(session: Session) -> dict:
     report: dict = {"status": "not_ready", "ready": False, "checks": {}}
     checks = report["checks"]
 
-    try:
+        try:
         session.execute(text("select 1"))
+        checks["database"] = True
+    except Exception as exc:
         checks["database"] = True
         except Exception as exc:
         # Log safe diagnostic information only. Never log credentials.
