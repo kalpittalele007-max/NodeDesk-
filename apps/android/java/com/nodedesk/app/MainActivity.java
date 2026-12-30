@@ -19,6 +19,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
 /**
  * NodeDesk for Android — a thin, dependency-free WebView shell around the
  * NodeDesk web app (apps/web). The server address is entered once and saved
@@ -32,16 +34,22 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final String PREFS = "nodedesk";
     private static final String KEY_URL = "server_url";
+    private static final String KEY_API = "api_url";
+    // Default NodeDesk API. Written into the web app's localStorage as
+    // "nodedesk_api" (the same key the sign-in screen's Server settings uses).
+    private static final String DEFAULT_API = "https://nodedesk-backend.onrender.com";
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private String serverHost = "";
+    private String apiUrl = DEFAULT_API;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         String url = prefs.getString(KEY_URL, "");
+        apiUrl = prefs.getString(KEY_API, DEFAULT_API);
         if (url.isEmpty()) {
             showSetup();
         } else {
@@ -60,14 +68,24 @@ public class MainActivity extends Activity {
         layout.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("Enter the address of your NodeDesk server, for example\nhttps://nodedesk.yourdomain.com");
+        hint.setText("Enter the address of your NodeDesk site (the web app), for example\nhttps://your-site.netlify.app");
         hint.setPadding(0, 28, 0, 28);
         layout.addView(hint);
 
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("https://");
+        input.setHint("https://your-site.netlify.app");
         layout.addView(input);
+
+        TextView apiLabel = new TextView(this);
+        apiLabel.setText("Backend (API) address");
+        apiLabel.setPadding(0, 40, 0, 12);
+        layout.addView(apiLabel);
+
+        final EditText apiInput = new EditText(this);
+        apiInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        apiInput.setText(apiUrl);
+        layout.addView(apiInput);
 
         Button connect = new Button(this);
         connect.setText("Connect");
@@ -80,7 +98,15 @@ public class MainActivity extends Activity {
                 if (!url.startsWith("http://") && !url.startsWith("https://")) {
                     url = "https://" + url;
                 }
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_URL, url).apply();
+                String api = apiInput.getText().toString().trim();
+                if (!api.isEmpty() && !api.startsWith("http://") && !api.startsWith("https://")) {
+                    api = "https://" + api;
+                }
+                apiUrl = api;
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(KEY_URL, url)
+                        .putString(KEY_API, api)
+                        .apply();
                 showWeb(url);
             }
         });
@@ -102,6 +128,15 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Tell the web app which backend to use (same key as Server settings).
+                if (apiUrl != null && !apiUrl.isEmpty()) {
+                    String js = "try{localStorage.setItem('nodedesk_api'," + JSONObject.quote(apiUrl) + ");}catch(e){}";
+                    view.evaluateJavascript(js, null);
+                }
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();

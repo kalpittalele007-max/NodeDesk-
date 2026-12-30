@@ -1,7 +1,16 @@
 """Apply SQL migrations in order, recording each one in schema_migrations.
 
-Run with the bootstrap/superuser connection (DATABASE_ADMIN_URL). Never run
-this with the runtime role: the runtime role has no DDL rights.
+Run with the bootstrap connection (DATABASE_ADMIN_URL) — a superuser locally,
+or the database administrator on a managed host. Never run this with the
+runtime role: it has no DDL rights.
+
+Safety properties:
+  * an advisory lock serialises concurrent runs (a second deploy or a manual
+    run waits instead of racing);
+  * each migration runs in ONE transaction with its schema_migrations row, so
+    a failure rolls the whole file back and nothing is recorded as applied;
+  * a failed migration stops the run with a non-zero exit code — the caller
+    (scripts/entrypoint.sh or the app's startup hook) then refuses to serve.
 """
 from __future__ import annotations
 
@@ -12,20 +21,10 @@ import sys
 from sqlalchemy import create_engine, text
 
 MIGRATIONS_DIR = pathlib.Path(__file__).resolve().parents[1] / "migrations"
+LOCK_NAME = "nodedesk_migrations"
 
 
-def main() -> int:
-    admin_url = os.environ.get("DATABASE_ADMIN_URL")
-    if not admin_url:
-        print("DATABASE_ADMIN_URL is not set; refusing to migrate.", file=sys.stderr)
-        return 2
-
-    # The runtime role's password: set NODEDESK_APP_PASSWORD in production.
-    # When it is set it is passed to the SQL as the session setting
-    # nodedesk.app_password (0001 creates the role with it, 0013 rotates it).
-    app_password = os.environ.get("NODEDESK_APP_PASSWORD") or ""
-
-    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+def apply_pending(engine, app_password: str) -> int:
     with engine.begin() as conn:
         conn.execute(text(
             "create table if not exists public.schema_migrations ("
@@ -33,7 +32,6 @@ def main() -> int:
             " applied_at timestamptz not null default now())"
         ))
 
-    applied = set()
     with engine.connect() as conn:
         applied = {row[0] for row in conn.execute(text("select version from public.schema_migrations"))}
 
@@ -44,16 +42,52 @@ def main() -> int:
             print(f"skip  {version}")
             continue
         sql = path.read_text()
-        with engine.begin() as conn:
-            if app_password:
-                conn.execute(text("select set_config('nodedesk.app_password', :p, false)"),
-                             {"p": app_password})
-            conn.exec_driver_sql(sql)
-            conn.execute(text("insert into public.schema_migrations (version) values (:v)"), {"v": version})
+        try:
+            with engine.begin() as conn:
+                if app_password:
+                    # The runtime role's password travels as a session setting
+                    # (0001 creates the role with it, 0013 rotates it).
+                    conn.execute(text("select set_config('nodedesk.app_password', :p, false)"),
+                                 {"p": app_password})
+                # psycopg treats % as a placeholder even with no parameters:
+                # double it so a migration may use LIKE '%x%' or format().
+                conn.exec_driver_sql(sql.replace("%", "%%"))
+                conn.execute(text("insert into public.schema_migrations (version) values (:v)"),
+                             {"v": version})
+        except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+            print(f"FAILED {version}: {exc}", file=sys.stderr)
+            print("no further migrations were applied", file=sys.stderr)
+            return 1
         print(f"apply {version}")
 
     print(f"done: {len(files)} migration file(s) present")
     return 0
+
+
+def main() -> int:
+    admin_url = os.environ.get("DATABASE_ADMIN_URL")
+    if not admin_url:
+        print("DATABASE_ADMIN_URL is not set; refusing to migrate.", file=sys.stderr)
+        return 2
+
+    # The runtime role's password: set NODEDESK_APP_PASSWORD in production.
+    app_password = os.environ.get("NODEDESK_APP_PASSWORD") or ""
+
+    engine = create_engine(admin_url)
+
+    # Only one migration run at a time. The lock is session-scoped: it is held
+    # on this connection until the run ends (or the process dies).
+    with engine.connect() as lock_conn:
+        lock_conn.execute(text("select pg_advisory_lock(hashtext(:name))"), {"name": LOCK_NAME})
+        lock_conn.commit()
+        try:
+            return apply_pending(engine, app_password)
+        finally:
+            try:
+                lock_conn.execute(text("select pg_advisory_unlock(hashtext(:name))"), {"name": LOCK_NAME})
+                lock_conn.commit()
+            except Exception:  # the connection may already be gone
+                pass
 
 
 if __name__ == "__main__":

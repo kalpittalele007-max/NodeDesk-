@@ -98,6 +98,51 @@ create index if not exists workflow_steps_run_idx on public.workflow_steps (run_
 -- Row Level Security
 -- ---------------------------------------------------------------------------
 
+-- Built-in templates are inserted before RLS is switched on: a managed
+-- PostgreSQL administrator is not a superuser, and with FORCE RLS nobody —
+-- not even the owner — may insert a row that no policy accepts.
+insert into public.workflow_templates (organization_id, key, name, description, category, definition)
+values
+  (null, 'invoice_intake', 'Invoice intake & approval', 'Extract an uploaded invoice, validate it in code, and send anything uncertain to a person before it is recorded.', 'finance',
+   '{"trigger":"invoice uploaded","trigger_detail":"A document is uploaded to the workspace",
+     "steps":[
+       {"name":"Extract invoice fields","kind":"ai","module":"invoices","description":"Run the invoice extractor on the uploaded document."},
+       {"name":"Validate arithmetic","kind":"validation","module":"invoice_validation","description":"Deterministic checks: line totals, subtotal + tax, GSTIN format."},
+       {"name":"Human review","kind":"approval","module":"approvals","description":"Mismatches go to the approval queue.","requires_approval":true,"on_failure":"Escalate to a ticket"},
+       {"name":"Record validated invoice","kind":"action","module":"invoices","description":"Mark validated and keep the audit trail."}
+     ],
+     "approval_gates":["Human review"],
+     "failure_paths":["Extraction failure -> exception + ticket"],
+     "required_integrations":["llm"],
+     "estimated_cost_per_run_micros":8000}'::jsonb),
+
+  (null, 'lead_to_appointment', 'Lead to appointment', 'Qualify an inbound lead, check the real calendar, offer slots, and get staff confirmation before the booking is confirmed.', 'sales',
+   '{"trigger":"new lead message","trigger_detail":"Website chat or WhatsApp message",
+     "steps":[
+       {"name":"Qualify lead","kind":"ai","module":"leads","description":"Capture details and score against the workspace criteria."},
+       {"name":"Check calendar","kind":"action","module":"booking","description":"Compute real availability from working hours and existing bookings."},
+       {"name":"Offer slots","kind":"action","module":"booking","description":"Send the next open slots to the lead."},
+       {"name":"Staff confirmation","kind":"approval","module":"approvals","description":"Confirm before the appointment is locked in.","requires_approval":true},
+       {"name":"Confirm appointment","kind":"action","module":"booking","description":"Create the appointment and send the confirmation."}
+     ],
+     "approval_gates":["Staff confirmation"],
+     "failure_paths":["Slot taken -> re-offer available slots","Uncertain lead -> escalate to a ticket"],
+     "required_integrations":["llm","calendar"],
+     "estimated_cost_per_run_micros":12000}'::jsonb),
+
+  (null, 'review_response', 'Review response', 'Watch review pages, draft a reply when a new review appears, and publish only after a person approves it.', 'reputation',
+   '{"trigger":"monitor change","trigger_detail":"A watched review page changes meaningfully",
+     "steps":[
+       {"name":"Draft reply","kind":"ai","module":"monitor","description":"Draft a factual reply from verified business facts."},
+       {"name":"Approve reply","kind":"approval","module":"approvals","description":"A person approves the wording before it goes public.","requires_approval":true},
+       {"name":"Publish reply","kind":"action","module":"monitor","description":"Publish after approval."}
+     ],
+     "approval_gates":["Approve reply"],
+     "failure_paths":["Draft failed -> exception + ticket"],
+     "required_integrations":["llm","monitor"],
+     "estimated_cost_per_run_micros":5000}'::jsonb)
+on conflict do nothing;
+
 alter table public.workflows            enable row level security;
 alter table public.workflows            force  row level security;
 alter table public.workflow_versions    enable row level security;
@@ -174,45 +219,3 @@ grant usage, select on all sequences in schema public to nodedesk_definer;
 -- ---------------------------------------------------------------------------
 -- Built-in templates (organization_id NULL = available to every agency)
 -- ---------------------------------------------------------------------------
-
-insert into public.workflow_templates (organization_id, key, name, description, category, definition)
-values
-  (null, 'invoice_intake', 'Invoice intake & approval', 'Extract an uploaded invoice, validate it in code, and send anything uncertain to a person before it is recorded.', 'finance',
-   '{"trigger":"invoice uploaded","trigger_detail":"A document is uploaded to the workspace",
-     "steps":[
-       {"name":"Extract invoice fields","kind":"ai","module":"invoices","description":"Run the invoice extractor on the uploaded document."},
-       {"name":"Validate arithmetic","kind":"validation","module":"invoice_validation","description":"Deterministic checks: line totals, subtotal + tax, GSTIN format."},
-       {"name":"Human review","kind":"approval","module":"approvals","description":"Mismatches go to the approval queue.","requires_approval":true,"on_failure":"Escalate to a ticket"},
-       {"name":"Record validated invoice","kind":"action","module":"invoices","description":"Mark validated and keep the audit trail."}
-     ],
-     "approval_gates":["Human review"],
-     "failure_paths":["Extraction failure -> exception + ticket"],
-     "required_integrations":["llm"],
-     "estimated_cost_per_run_micros":8000}'::jsonb),
-
-  (null, 'lead_to_appointment', 'Lead to appointment', 'Qualify an inbound lead, check the real calendar, offer slots, and get staff confirmation before the booking is confirmed.', 'sales',
-   '{"trigger":"new lead message","trigger_detail":"Website chat or WhatsApp message",
-     "steps":[
-       {"name":"Qualify lead","kind":"ai","module":"leads","description":"Capture details and score against the workspace criteria."},
-       {"name":"Check calendar","kind":"action","module":"booking","description":"Compute real availability from working hours and existing bookings."},
-       {"name":"Offer slots","kind":"action","module":"booking","description":"Send the next open slots to the lead."},
-       {"name":"Staff confirmation","kind":"approval","module":"approvals","description":"Confirm before the appointment is locked in.","requires_approval":true},
-       {"name":"Confirm appointment","kind":"action","module":"booking","description":"Create the appointment and send the confirmation."}
-     ],
-     "approval_gates":["Staff confirmation"],
-     "failure_paths":["Slot taken -> re-offer available slots","Uncertain lead -> escalate to a ticket"],
-     "required_integrations":["llm","calendar"],
-     "estimated_cost_per_run_micros":12000}'::jsonb),
-
-  (null, 'review_response', 'Review response', 'Watch review pages, draft a reply when a new review appears, and publish only after a person approves it.', 'reputation',
-   '{"trigger":"monitor change","trigger_detail":"A watched review page changes meaningfully",
-     "steps":[
-       {"name":"Draft reply","kind":"ai","module":"monitor","description":"Draft a factual reply from verified business facts."},
-       {"name":"Approve reply","kind":"approval","module":"approvals","description":"A person approves the wording before it goes public.","requires_approval":true},
-       {"name":"Publish reply","kind":"action","module":"monitor","description":"Publish after approval."}
-     ],
-     "approval_gates":["Approve reply"],
-     "failure_paths":["Draft failed -> exception + ticket"],
-     "required_integrations":["llm","monitor"],
-     "estimated_cost_per_run_micros":5000}'::jsonb)
-on conflict do nothing;

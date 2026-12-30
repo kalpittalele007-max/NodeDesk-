@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -75,9 +76,22 @@ class Settings(BaseSettings):
     # Commercial readiness (Phase 10).
     billing_webhook_secret: str = ""       # HMAC secret for the billing webhook
     backup_dir: str = "/tmp/nodedesk-backups"
+    # Deployment: RUN_MIGRATIONS=1 applies pending SQL migrations at startup
+    # (needs DATABASE_ADMIN_URL). Render's free plan has no pre-deploy command.
+    run_migrations: bool = False
+
     # Phase 11: key material for Fernet encryption of stored credentials.
     # Falls back to jwt_secret when empty; set a dedicated key in production.
     credential_key: str = ""
+
+    @model_validator(mode="after")
+    def _require_a_real_secret_in_production(self) -> "Settings":
+        if self.environment.lower() in ("production", "prod"):
+            if self.jwt_secret in ("", "dev-only-change-me"):
+                raise ValueError("JWT_SECRET must be set to a long random value in production")
+            if not self.database_admin_url:
+                raise ValueError("DATABASE_ADMIN_URL is missing (needed by the migration step)")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

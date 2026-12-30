@@ -4,7 +4,19 @@
 --
 -- Applied by the bootstrap/superuser role only (see scripts/migrate.py).
 
-create extension if not exists vector;
+-- pgvector holds the knowledge embeddings. A managed host may need it enabled
+-- first (Render: run "create extension vector;" from a psql session) — the
+-- error below says so instead of failing with a bare permission error.
+do $$
+begin
+  if not exists (select 1 from pg_extension where extname = 'vector') then
+    begin
+      create extension vector;
+    exception when insufficient_privilege then
+      raise exception 'pgvector is missing and this role cannot create it. Run "create extension vector;" as a superuser (Render: psql session), then run the migrations again.';
+    end;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------------
 -- Knowledge base

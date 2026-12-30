@@ -72,13 +72,13 @@ nodedesk/
 │  │  │  ├─ deps.py        get_session, get_current_user, get_workspace
 │  │  │  ├─ services/      llm_gateway, usage, outbox, webhooks, approvals, business_brain, exceptions, storage, audit, invoices, invoice_extraction, invoice_validation, knowledge, embeddings, support, booking, leads, whatsapp, monitor, voice, agency, workflows, commercial, compliance
 │  │  │  └─ routers/       health, auth, organizations, workspaces, approvals, business_brain, exceptions, usage, webhooks, files, audit, invoices, knowledge, support, leads, whatsapp, monitor, voice, agency, workflows, commercial, compliance
-│  │  ├─ migrations/       0001_foundation.sql … 0012_conversation_views.sql
+│  │  ├─ migrations/       0001_foundation.sql … 0013_app_password.sql
 │  ├─ voice/               LiveKit Agents 1.8.x worker (agent.py) — not executed in the sandbox
 │  │  ├─ scripts/          migrate.py (bootstrap role only), seed_demo.py
 │  │  └─ tests/            pytest suite incl. negative cross-tenant tests
 │  ├─ worker/              Celery app + heartbeat task
 │  └─ web/                 Next.js 15 (App Router) + TypeScript
-├─ docs/                   Phase 0 architecture … Phase 10 commercial readiness, FINAL-COMPLIANCE-AUDIT, verification checklist
+├─ docs/                   Phase 0 architecture … Phase 10, FINAL-COMPLIANCE-AUDIT, DEPLOY-RENDER, verification checklist
 ├─ apps/android/           APK project (AndroidManifest, MainActivity.java, res, build.sh)
 ├─ docker-compose.yml      db, redis, migrate, api, worker, beat, web
 ├─ .env.example

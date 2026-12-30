@@ -20,12 +20,32 @@ begin
     execute 'create role nodedesk_app login nosuperuser nocreatedb nocreaterole nobypassrls password '
       || quote_literal(app_pw);
   end if;
+  -- nodedesk_definer runs the SECURITY DEFINER helpers and must see every tenant.
+  -- Only a superuser may create a role with BYPASSRLS; a managed PostgreSQL
+  -- (Render) administrator cannot. So the role is created without it, and
+  -- 0014_definer_policies.sql grants the same access with policies scoped to it.
   if not exists (select 1 from pg_roles where rolname = 'nodedesk_definer') then
-    create role nodedesk_definer nologin nosuperuser nocreatedb nocreaterole bypassrls;
+    create role nodedesk_definer nologin nosuperuser nocreatedb nocreaterole;
+  end if;
+  if (select rolsuper from pg_roles where rolname = current_user) then
+    execute 'alter role nodedesk_definer bypassrls';
+  else
+    -- A non-superuser administrator (managed PostgreSQL) needs membership in
+    -- the roles it creates to hand objects over to them (ALTER ... OWNER TO)
+    -- and to create the definer policies in 0014.
+    execute 'grant nodedesk_owner to ' || quote_ident(current_user) || ' with inherit true, set true';
+    execute 'grant nodedesk_definer to ' || quote_ident(current_user) || ' with inherit true, set true';
   end if;
 end $$;
 
 create schema if not exists app;
+
+-- A non-superuser administrator cannot hand objects to a role that has no
+-- CREATE privilege on the schema (ALTER ... OWNER TO checks it). The owner
+-- role owns every object here; the definer role owns the app.* functions.
+grant usage, create on schema public to nodedesk_owner;
+grant usage, create on schema public to nodedesk_definer;
+grant usage, create on schema app to nodedesk_definer;
 
 -- ---------------------------------------------------------------------------
 -- Tenant context helpers (transaction-scoped, pool-safe: SET LOCAL / set_config(..., true))
